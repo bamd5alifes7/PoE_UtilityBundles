@@ -4,7 +4,7 @@
 
 | 技術 | 用途 | 選擇原因 |
 | --- | --- | --- |
-| AutoHotkey v2 | 主程式、熱鍵註冊、滑鼠鍵盤模擬、GUI | 這個專案本來就是桌面自動化工具，AHK 直接覆蓋核心需求，不需要額外 runtime。 |
+| AutoHotkey v2 | 主程式、熱鍵註冊、滑鼠鍵盤模擬、GUI | 這個專案本來就是桌面自動化工具，AHK 直接覆蓋核心需求，不需要再引入其他應用框架。 |
 | AHK 內建 GUI | 設定熱鍵、座標、延遲與文字內容 | 設定量很多，用純 ini 維護太痛；內建 GUI 已經夠用，沒有再引入別的 UI 層。 |
 | `settings.ini` | 保存使用者熱鍵、座標與行為設定 | 專案是單機腳本，ini 最直白，也方便手動調整。 |
 | PixelGetColor / PixelSearch | 自動喝水、撿物、座標探針 | 這些功能本來就建立在遊戲畫面顏色與位置上，直接讀像素比做更重的整合簡單。 |
@@ -12,20 +12,15 @@
 
 ## AutoHotkey 應用結構
 
-- `PoE_UtilityBundles.ahk`
-- `functions_int.ahk`
-- `gui.ahk`
-- `rw_settings.ahk`
-
 專案維持 AHK 單腳本應用的形態，沒有額外包裝成插件系統或多層架構。這樣做的原因很實際：主要工作仍是熱鍵、滑鼠鍵盤模擬、畫面座標判斷與設定視窗，AHK 內建能力已經覆蓋需求。
 
 目前分檔只依責任切三塊：
 
-- `functions_int.ahk`：實際行為
-- `gui.ahk`：設定介面
-- `rw_settings.ahk`：ini 讀寫
+- `src/functions_int.ahk`：實際行為
+- `src/gui.ahk`：設定介面
+- `src/rw_settings.ahk`：ini 讀寫
 
-主程式則保留為薄入口，負責啟動條件、載入設定與註冊熱鍵。這個切法沒有追求高度抽象，但足以把 GUI、設定與自動化行為分開維護。
+主程式 `src/PoE_UtilityBundles.ahk` 負責啟動條件、載入設定、註冊熱鍵與連接各個 handler；實際自動化行為仍放在 `src/functions_int.ahk`。這個切法沒有追求高度抽象，但足以把 GUI、設定與自動化行為分開維護。
 
 ## 熱鍵與執行模型
 
@@ -39,7 +34,7 @@
 
 設定檔目前仍然使用 `settings.ini`。專案沒有改成 JSON 或資料庫，因為它是單機腳本，設定量有限，而且 ini 對 AHK 來說是最直接也最容易人工修復的格式。
 
-這裡實際遇過的問題是編碼。AHK 的 `IniRead` / `IniWrite` 在這個專案內以 UTF-16 較穩定，因此 `rw_settings.ahk` 裡保留了 `EnsureSettingsFileEncoding()`，在讀寫前先校正檔案格式，避免設定值正常但讀寫失敗的情況。
+這裡實際遇過的問題是編碼。專案將設定檔統一為 UTF-16 LE，因此 `src/rw_settings.ahk` 的 `EnsureSettingsFileEncoding()` 會檢查 BOM，格式不符時先轉換再讀寫，避免中文設定因檔案編碼不同而出現不一致。
 
 目前設定大致可分成三類：
 
@@ -62,7 +57,7 @@
 
 這種寫法的問題不在功能能不能跑，而在維護成本。只要名稱、排序或欄位結構改動，就可能漏改其中一處，像 `Orb of Alchemy` 這類命名就曾在不同位置不一致。
 
-現在的做法是把座標定義收斂到 `functions_int.ahk` 的 `GetCoordinateSlots()`。每個 slot 目前會描述：
+現在的做法是把座標定義收斂到 `src/functions_int.ahk` 的 `GetCoordinateSlots()`。每個 slot 目前會描述：
 
 - `id`
 - `key`
@@ -73,13 +68,13 @@
 
 同一份 metadata 目前會同時提供給：
 
-- save tool 清單文字
-- save tool 的儲存對應
-- save 成功提示
+- save tool 清單、選項查找與成功提示
 - GUI 欄位標題與欄位綁定
 - unsaved change 比對
 - GUI 值回寫
 - ini 讀寫鍵名
+
+實際寫入全域座標變數仍由 `SaveCoordinateSlotValue()` 的集中 `switch` 處理；metadata 提供 slot key，再由該函式完成賦值。
 
 `Coords / Core` 與 `Coords / Stash` 也改為透過 helper 產生欄位，而不是逐組手刻 `Text + Edit + Text + Edit`。這個改動主要解兩件事：一是欄位名稱變長時容易發生遮擋，二是同類型座標需要維持一致排序與分組時，手刻版面很容易局部修好、整體又失衡。
 
