@@ -63,6 +63,13 @@ SetDefaultMouseSpeed(0)
 ;判斷是否開啟循環喝水的設定值，預設為否
 auto_flask_active := false
 quick_flask_active := false
+auto_attack_active := false
+auto_cycle_active := false
+automation_stop_version := 0
+quick_enter_input_guard := 0
+automation_held_keys := Map()
+auto_attack_state := {}
+auto_cycle_state := {}
 
 ; Keep detonating mine when holding right button. 
 ; 定時引爆地雷
@@ -122,6 +129,8 @@ AnnounceChannel.Push(["3","4","5","6","7","8","9","10","820","821","822","823","
 ReadSettings()
 
 TurnOnAllHotkey()
+Hotkey("*F12", RunStopAllHotkey, "On P10 T1")
+OnExit((*) => StopAllAutomation(false))
 
 RunGUI()
 
@@ -135,15 +144,19 @@ ShowIntroduction(){
     中文按鍵簡介
 
     按下確定後即開始使用。
-    按住 F12 來停止所有運作中的功能。若按住數秒後仍卡死，請使用 Ctrl+Alt+Del 叫出工作管理員，再手動停止工作。
+    按一下 F12 關閉所有模式、停止運作並釋放程式按住的鍵；切出遊戲後仍可使用。若程式卡死，請使用 Ctrl+Alt+Del 叫出工作管理員。
     以下按鍵設置皆為 2560x1080 視窗大小下的情況。若你的視窗並非此設定，請使用 Shift+D 查詢，並設定功能中的座標設定值。
     使用中可最小化但不可關閉 GUI 介面。
 
     [XButton2] 前滑鼠側鍵：單下按鍵，使用藥劑列表中的藥劑。
-    [Ctrl+L] 開啟或關閉會啟用熱鍵的一鍵喝水模式。
-    [XButton1] 後滑鼠側鍵：按住右鍵並定時施放列表中的技能。
-    [MButton] 滑鼠滾輪：開啟定時動作。包含持續攻擊、定時喝水及定時攻擊。
-    [F3] / [Ctrl+F3] / [Ctrl+F4] / [F5] / [F6] / [Ctrl+F6]：快速輸入。
+    [Ctrl+F1] 開啟 / 關閉持續自動攻擊。
+    [Ctrl+F2] 開啟 / 關閉定時藥劑 / 技能循環。
+    [Ctrl+F3] 開啟 / 關閉一鍵喝水重映射模式。
+    [Ctrl+F4] 開啟 / 關閉自動引爆地雷。
+    [Ctrl+F5] 開啟 / 關閉低血量自動喝水。
+    開關在放開主鍵時切換，長按不會重複觸發。自動攻擊與定時循環在切出遊戲時停止。
+    XButton1 與滑鼠中鍵不再預設啟動持續動作。
+    [F3] / [Shift+F3] / [Shift+F4] / [F5] / [F6] / [Ctrl+F6]：快速輸入。
     [Ctrl+`] 回到選角介面。
     [Shift+D] 得到物品顏色及座標位置。
     [F7] 將目前游標座標存到指定欄位。
@@ -156,10 +169,8 @@ ShowIntroduction(){
     [Ctrl+F7] 對背包指定皮革腰帶自動重鑄 + 機會直到傳奇。
     [Ctrl+F8] 從牌組座標開卡，丟到背包第一格後 Ctrl 點回倉庫。
     [Ctrl+Shift+F8] 將背包中的命運卡依序投入交易欄。
-    [Ctrl+D] 開啟 / 關閉自動引爆地雷。
     [Shift+V] 在多個交易頻道中廣播。
     [Ctrl+Shift+F] 設置自動喝水所需要的血量座標與顏色。
-    [Ctrl+Shift+L] 開啟 / 關閉自動喝水。
     [Ctrl+A] 持續按壓時自動撿拾，需搭配指定顏色的物品篩選器。
 
     原作者：heyfey
@@ -170,9 +181,9 @@ ShowIntroduction(){
 }
 
 ;以下段落不能放在RunGUI()之前，會導致GUI無法顯示
-RunQuickFlaskPrimaryHotkey(*) {
+RunQuickFlaskPrimaryHotkey(stopVersion) {
     global quick_flask_list
-    QuickFlask(quick_flask_list)
+    QuickFlask(quick_flask_list, stopVersion)
 }
 
 RunAutoattackHotkey(*) {
@@ -185,69 +196,69 @@ RunAutoTimeFlaskHotkey(*) {
     AutoTimeFlask(AutoTime_flask_list, AutoTime_attack_list, keep_attack_list, AutoInterval)
 }
 
-RunQuickEnter0Hotkey(*) {
+RunQuickEnter0Hotkey(stopVersion) {
     global quickEnterText0
-    QuickEnter(quickEnterText0)
+    QuickEnter(quickEnterText0, stopVersion)
 }
 
-RunQuickEnter1Hotkey(*) {
+RunQuickEnter1Hotkey(stopVersion) {
     global quickEnterText1
-    QuickEnter(quickEnterText1)
+    QuickEnter(quickEnterText1, stopVersion)
 }
 
-RunQuickEnter2Hotkey(*) {
+RunQuickEnter2Hotkey(stopVersion) {
     global quickEnterText2
-    QuickEnter(quickEnterText2)
+    QuickEnter(quickEnterText2, stopVersion)
 }
 
-RunQuickEnter3Hotkey(*) {
+RunQuickEnter3Hotkey(stopVersion) {
     global quickEnterText3
-    QuickEnter(quickEnterText3)
+    QuickEnter(quickEnterText3, stopVersion)
 }
 
-RunQuickEnter4Hotkey(*) {
+RunQuickEnter4Hotkey(stopVersion) {
     global quickEnterText4
-    QuickEnter(quickEnterText4)
+    QuickEnter(quickEnterText4, stopVersion)
 }
 
-RunQuickEnter5Hotkey(*) {
+RunQuickEnter5Hotkey(stopVersion) {
     global quickEnterText5
-    QuickEnter(quickEnterText5)
+    QuickEnter(quickEnterText5, stopVersion)
 }
 
-RunQuickEnter7Hotkey(*) {
+RunQuickEnter7Hotkey(stopVersion) {
     global quickEnterText7
-    QuickEnter(quickEnterText7)
+    QuickEnter(quickEnterText7, stopVersion)
 }
 
-RunQuickBagmovingHotkey(*) {
+RunQuickBagmovingHotkey(stopVersion) {
     global BagFirstX, BagFirstY, BagLastX, BagLastY
-    QuickBagmoving(BagFirstX, BagFirstY, BagLastX, BagLastY)
+    QuickBagmoving(BagFirstX, BagFirstY, BagLastX, BagLastY, stopVersion)
 }
 
-RunQuickTradeScanningHotkey(*) {
+RunQuickTradeScanningHotkey(stopVersion) {
     global tradeFirstX, tradeFirstY, tradeLastX, tradeLastY
-    Quicktradescanning(tradeFirstX, tradeFirstY, tradeLastX, tradeLastY)
+    Quicktradescanning(tradeFirstX, tradeFirstY, tradeLastX, tradeLastY, stopVersion)
 }
 
-RunQuickScouringAlchemyHotkey(*) {
+RunQuickScouringAlchemyHotkey(stopVersion) {
     global ScouringX, ScouringY, ItemX, ItemY, AlchemyX, AlchemyY
-    QuickScouringAndAlchemy(ScouringX, ScouringY, ItemX, ItemY, AlchemyX, AlchemyY)
+    QuickScouringAndAlchemy(ScouringX, ScouringY, ItemX, ItemY, AlchemyX, AlchemyY, stopVersion)
 }
 
-RunQuickFastGuardHotkey(*) {
+RunQuickFastGuardHotkey(stopVersion) {
     global stash1To5TopLeftX, stash1To5TopLeftY, stash1To5BottomRightX, stash1To5BottomRightY
-    MoveStashColumns1To5(stash1To5TopLeftX, stash1To5TopLeftY, stash1To5BottomRightX, stash1To5BottomRightY)
+    MoveStashColumns1To5(stash1To5TopLeftX, stash1To5TopLeftY, stash1To5BottomRightX, stash1To5BottomRightY, stopVersion)
 }
 
-RunQuickFast2ndGuardHotkey(*) {
+RunQuickFast2ndGuardHotkey(stopVersion) {
     global stash6To10TopLeftX, stash6To10TopLeftY, stash6To10BottomRightX, stash6To10BottomRightY
-    MoveStashColumns6To10(stash6To10TopLeftX, stash6To10TopLeftY, stash6To10BottomRightX, stash6To10BottomRightY)
+    MoveStashColumns6To10(stash6To10TopLeftX, stash6To10TopLeftY, stash6To10BottomRightX, stash6To10BottomRightY, stopVersion)
 }
 
-RunQuickFast3rdGuardHotkey(*) {
+RunQuickFast3rdGuardHotkey(stopVersion) {
     global stash11To12TopLeftX, stash11To12TopLeftY, stash11To12BottomRightX, stash11To12BottomRightY
-    MoveStashColumns11To12(stash11To12TopLeftX, stash11To12TopLeftY, stash11To12BottomRightX, stash11To12BottomRightY)
+    MoveStashColumns11To12(stash11To12TopLeftX, stash11To12TopLeftY, stash11To12BottomRightX, stash11To12BottomRightY, stopVersion)
 }
 
 RunActivateQuickFlaskHotkey(*) {
@@ -262,36 +273,36 @@ RunSaveCoordinatesHotkey(*) {
     SaveCoordinatesTool()
 }
 
-RunQuickJewellerFusingHotkey(*) {
-    QuickJewellerandFusing()
+RunQuickJewellerFusingHotkey(stopVersion) {
+    QuickJewellerandFusing(stopVersion)
 }
 
-RunQuickmovingHotkey(*) {
-    Quickmoving()
+RunQuickmovingHotkey(stopVersion) {
+    Quickmoving(stopVersion)
 }
 
-RunQuickChanceToUniqueHotkey(*) {
-    QuickChanceToUnique()
+RunQuickChanceToUniqueHotkey(stopVersion) {
+    QuickChanceToUnique(stopVersion)
 }
 
-RunQuickOpenDeckHotkey(*) {
-    QuickOpenDeck()
+RunQuickOpenDeckHotkey(stopVersion) {
+    QuickOpenDeck(stopVersion)
 }
 
-RunQuickTradeCardsHotkey(*) {
-    QuickTradeCards()
+RunQuickTradeCardsHotkey(stopVersion) {
+    QuickTradeCards(stopVersion)
 }
 
 RunActivateAutoDetonateHotkey(*) {
     Activate_AutoDetonate()
 }
 
-RunAutoDetonateTriggerHotkey(*) {
-    AutoDetonate()
+RunAutoDetonateTriggerHotkey(stopVersion) {
+    AutoDetonate(stopVersion)
 }
 
-RunAnnouncementHotkey(*) {
-    Announcement()
+RunAnnouncementHotkey(stopVersion) {
+    Announcement(stopVersion)
 }
 
 RunSetAutoflaskHotkey(*) {
@@ -302,23 +313,23 @@ RunActivateAutoflaskHotkey(*) {
     Activate_AutoFlask()
 }
 
-RunLootAllHotkey(*) {
-    LootAll()
+RunLootAllHotkey(stopVersion) {
+    LootAll(stopVersion)
 }
 
-QuickFlaskLabel0(*) {
+QuickFlaskLabel0(stopVersion) {
     global quick_flask_active, quick_flask_list, quickFlasksHotkey0
     if quick_flask_active {
-        QuickFlask(quick_flask_list)
+        QuickFlask(quick_flask_list, stopVersion)
     } else {
         Send(quickFlasksHotkey0)
     }
 }
 
-QuickFlaskLabel1(*) {
+QuickFlaskLabel1(stopVersion) {
     global quick_flask_active, quick_flask_list_1, quickFlasksHotkey1
     if quick_flask_active {
-        QuickFlask(quick_flask_list_1)
+        QuickFlask(quick_flask_list_1, stopVersion)
     } else {
         Send(quickFlasksHotkey1)
     }
@@ -335,9 +346,9 @@ ApplyConfiguredHotkeys(action) {
     global quickFlasksHotkey0, quickFlasksHotkey1
 
     ApplyHotkeyAction(hotkeyQuickFlaskPrimary, RunQuickFlaskPrimaryHotkey, action)
-    ApplyHotkeyAction(hotkeyToggleQuickFlask, RunActivateQuickFlaskHotkey, action)
-    ApplyHotkeyAction(hotkeyAutoattack, RunAutoattackHotkey, action)
-    ApplyHotkeyAction(hotkeyAutoTimeFlask, RunAutoTimeFlaskHotkey, action)
+    ApplyToggleHotkeyAction(hotkeyToggleQuickFlask, RunActivateQuickFlaskHotkey, action)
+    ApplyToggleHotkeyAction(hotkeyAutoattack, RunAutoattackHotkey, action)
+    ApplyToggleHotkeyAction(hotkeyAutoTimeFlask, RunAutoTimeFlaskHotkey, action)
     ApplyHotkeyAction(hotkeyQuickEnter0, RunQuickEnter0Hotkey, action)
     ApplyHotkeyAction(hotkeyQuickEnter1, RunQuickEnter1Hotkey, action)
     ApplyHotkeyAction(hotkeyQuickEnter2, RunQuickEnter2Hotkey, action)
@@ -358,21 +369,27 @@ ApplyConfiguredHotkeys(action) {
     ApplyHotkeyAction(hotkeyQuickChanceToUnique, RunQuickChanceToUniqueHotkey, action)
     ApplyHotkeyAction(hotkeyQuickOpenDeck, RunQuickOpenDeckHotkey, action)
     ApplyHotkeyAction(hotkeyQuickTradeCards, RunQuickTradeCardsHotkey, action)
-    ApplyHotkeyAction(hotkeyActivateAutoDetonate, RunActivateAutoDetonateHotkey, action)
+    ApplyToggleHotkeyAction(hotkeyActivateAutoDetonate, RunActivateAutoDetonateHotkey, action)
     ApplyHotkeyAction(hotkeyAutoDetonateTrigger, RunAutoDetonateTriggerHotkey, action)
     ApplyHotkeyAction(hotkeyAnnouncement, RunAnnouncementHotkey, action)
     ApplyHotkeyAction(hotkeySetAutoflask, RunSetAutoflaskHotkey, action)
-    ApplyHotkeyAction(hotkeyActivateAutoflask, RunActivateAutoflaskHotkey, action)
+    ApplyToggleHotkeyAction(hotkeyActivateAutoflask, RunActivateAutoflaskHotkey, action)
     ApplyHotkeyAction(hotkeyLootAll, RunLootAllHotkey, action)
     ApplyHotkeyAction(quickFlasksHotkey0, QuickFlaskLabel0, action)
     ApplyHotkeyAction(quickFlasksHotkey1, QuickFlaskLabel1, action)
+}
+
+ApplyToggleHotkeyAction(key, handler, action) {
+    key := Trim(RegExReplace(key, "i)\s+up$"))
+    if key != ""
+        ApplyHotkeyAction(key " up", handler, action)
 }
 
 ApplyHotkeyAction(key, handler, action) {
     key := Trim(key)
     if !key
         return
-    try Hotkey(key, handler, action)
+    try Hotkey(key, RunAutomation.Bind(handler), action)
 }
 
 

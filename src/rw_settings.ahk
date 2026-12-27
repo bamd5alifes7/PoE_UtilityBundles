@@ -208,6 +208,26 @@ WriteCoordinateSettings(settingsFile) {
     }
 }
 
+MigrateToggleHotkeys(settingsFile) {
+    if IniRead(settingsFile, "settings", "hotkeyLayoutVersion", "0") >= 1
+        return
+    changes := [
+        ["hotkeyAutoattack", "~XButton1", "^F1"],
+        ["hotkeyAutoTimeFlask", "~MButton", "^F2"],
+        ["hotkeyToggleQuickFlask", "~^l", "^F3"],
+        ["hotkeyActivateAutoDetonate", "~^d", "^F4"],
+        ["hotkeyActivateAutoflask", "~^+l", "^F5"],
+        ["hotkeyQuickEnter1", "~^F3", "+F3"],
+        ["hotkeyQuickEnter2", "~^F4", "+F4"]
+    ]
+    for change in changes {
+        current := IniRead(settingsFile, "settings", change[1], change[3])
+        if StrReplace(current, "~") = StrReplace(change[2], "~")
+            IniWrite(change[3], settingsFile, "settings", change[1])
+    }
+    IniWrite(1, settingsFile, "settings", "hotkeyLayoutVersion")
+}
+
 ReadSettings(){
     global hotkeyQuickFlaskPrimary, hotkeyToggleQuickFlask, hotkeyAutoattack, hotkeyAutoTimeFlask
     global hotkeyQuickEnter0, hotkeyQuickEnter1, hotkeyQuickEnter2, hotkeyQuickEnter3, hotkeyQuickEnter4, hotkeyQuickEnter5, hotkeyQuickEnter7
@@ -226,14 +246,15 @@ ReadSettings(){
     global Announce
     EnsureSettingsFileEncoding()
     settingsFile := SettingsFilePath()
+    MigrateToggleHotkeys(settingsFile)
 
     hotkeyQuickFlaskPrimary := IniRead(settingsFile, "settings", "hotkeyQuickFlaskPrimary", "~XButton2")
-    hotkeyToggleQuickFlask := IniRead(settingsFile, "settings", "hotkeyToggleQuickFlask", "~^l")
-    hotkeyAutoattack := IniRead(settingsFile, "settings", "hotkeyAutoattack", "~XButton1")
-    hotkeyAutoTimeFlask := IniRead(settingsFile, "settings", "hotkeyAutoTimeFlask", "~MButton")
+    hotkeyToggleQuickFlask := IniRead(settingsFile, "settings", "hotkeyToggleQuickFlask", "^F3")
+    hotkeyAutoattack := IniRead(settingsFile, "settings", "hotkeyAutoattack", "^F1")
+    hotkeyAutoTimeFlask := IniRead(settingsFile, "settings", "hotkeyAutoTimeFlask", "^F2")
     hotkeyQuickEnter0 := IniRead(settingsFile, "settings", "hotkeyQuickEnter0", "~F3")
-    hotkeyQuickEnter1 := IniRead(settingsFile, "settings", "hotkeyQuickEnter1", "~^F3")
-    hotkeyQuickEnter2 := IniRead(settingsFile, "settings", "hotkeyQuickEnter2", "~^F4")
+    hotkeyQuickEnter1 := IniRead(settingsFile, "settings", "hotkeyQuickEnter1", "+F3")
+    hotkeyQuickEnter2 := IniRead(settingsFile, "settings", "hotkeyQuickEnter2", "+F4")
     hotkeyQuickEnter3 := IniRead(settingsFile, "settings", "hotkeyQuickEnter3", "~F5")
     hotkeyQuickEnter4 := IniRead(settingsFile, "settings", "hotkeyQuickEnter4", "~F6")
     hotkeyQuickEnter5 := IniRead(settingsFile, "settings", "hotkeyQuickEnter5", "~^F6")
@@ -251,11 +272,11 @@ ReadSettings(){
     hotkeyQuickChanceToUnique := IniRead(settingsFile, "settings", "hotkeyQuickChanceToUnique", "~^F7")
     hotkeyQuickOpenDeck := IniRead(settingsFile, "settings", "hotkeyQuickOpenDeck", "^F8")
     hotkeyQuickTradeCards := IniRead(settingsFile, "settings", "hotkeyQuickTradeCards", "^+F8")
-    hotkeyActivateAutoDetonate := IniRead(settingsFile, "settings", "hotkeyActivateAutoDetonate", "~^d")
+    hotkeyActivateAutoDetonate := IniRead(settingsFile, "settings", "hotkeyActivateAutoDetonate", "^F4")
     hotkeyAutoDetonateTrigger := IniRead(settingsFile, "settings", "hotkeyAutoDetonateTrigger", "~RButton")
     hotkeyAnnouncement := IniRead(settingsFile, "settings", "hotkeyAnnouncement", "~+v")
     hotkeySetAutoflask := IniRead(settingsFile, "settings", "hotkeySetAutoflask", "~^+F")
-    hotkeyActivateAutoflask := IniRead(settingsFile, "settings", "hotkeyActivateAutoflask", "~^+l")
+    hotkeyActivateAutoflask := IniRead(settingsFile, "settings", "hotkeyActivateAutoflask", "^F5")
     hotkeyLootAll := IniRead(settingsFile, "settings", "hotkeyLootAll", "~^a")
     quickFlasksHotkey0 := IniRead(settingsFile, "settings", "quickFlasksHotkey0", "^2")
     quickFlasksHotkey1 := IniRead(settingsFile, "settings", "quickFlasksHotkey1", "^3")

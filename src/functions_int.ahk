@@ -1,13 +1,208 @@
 ﻿
-AutoDetonate(){
+class AutomationCancelled extends Error {
+}
+
+class QuickEnterInputGuard {
+    Active := false
+    KeyboardHook := 0
+    MouseHook := 0
+    KeyboardCallback := 0
+    MouseCallback := 0
+
+    Start() {
+        previousCritical := A_IsCritical
+        Critical("On")
+        try {
+            this.KeyboardCallback := CallbackCreate(ObjBindMethod(this, "KeyboardEvent"), "", 3)
+            this.MouseCallback := CallbackCreate(ObjBindMethod(this, "MouseEvent"), "", 3)
+            module := DllCall("Kernel32\GetModuleHandleW", "Ptr", 0, "Ptr")
+            if !module
+                throw OSError()
+            this.KeyboardHook := DllCall("User32\SetWindowsHookExW", "Int", 13, "Ptr", this.KeyboardCallback, "Ptr", module, "UInt", 0, "Ptr")
+            if !this.KeyboardHook
+                throw OSError()
+            this.MouseHook := DllCall("User32\SetWindowsHookExW", "Int", 14, "Ptr", this.MouseCallback, "Ptr", module, "UInt", 0, "Ptr")
+            if !this.MouseHook
+                throw OSError()
+            this.Active := true
+        } finally {
+            Critical(previousCritical)
+        }
+    }
+
+    Stop() {
+        previousCritical := A_IsCritical
+        Critical("On")
+        try {
+            this.Active := false
+            try this.RemoveHook("Keyboard")
+            finally this.RemoveHook("Mouse")
+        } finally {
+            Critical(previousCritical)
+        }
+    }
+
+    RemoveHook(kind) {
+        hookName := kind "Hook", callbackName := kind "Callback"
+        if this.%hookName% {
+            if !DllCall("User32\UnhookWindowsHookEx", "Ptr", this.%hookName%, "Int")
+                throw OSError()
+            this.%hookName% := 0
+        }
+        if this.%callbackName% {
+            CallbackFree(this.%callbackName%)
+            this.%callbackName% := 0
+        }
+    }
+
+    KeyboardEvent(code, message, data) {
+        code := code << 32 >> 32
+        if this.Active && code = 0 && (message = 0x100 || message = 0x104) {
+            ; Only discard physical key-downs; F12, releases and injected input pass through.
+            if NumGet(data, 0, "UInt") != 0x7B && !(NumGet(data, 8, "UInt") & 0x10)
+                return 1
+        }
+        return DllCall("User32\CallNextHookEx", "Ptr", 0, "Int", code, "UPtr", message, "Ptr", data, "Ptr")
+    }
+
+    MouseEvent(code, message, data) {
+        code := code << 32 >> 32
+        if this.Active && code = 0 {
+            ; Button-downs and both wheel axes; button-up and movement remain visible.
+            switch message {
+                case 0x201, 0x204, 0x207, 0x20B, 0x20A, 0x20E:
+                    if !(NumGet(data, 12, "UInt") & 1)
+                        return 1
+            }
+        }
+        return DllCall("User32\CallNextHookEx", "Ptr", 0, "Int", code, "UPtr", message, "Ptr", data, "Ptr")
+    }
+}
+
+RunAutomation(handler, hotkeyName := "") {
+    global automation_stop_version, quick_enter_input_guard
+    if hotkeyName != "" && IsObject(quick_enter_input_guard) && quick_enter_input_guard.Active
+        return
+    if GetKeyState("F12", "P")
+        return
+    try handler(automation_stop_version)
+    catch AutomationCancelled {
+    }
+}
+
+CheckAutomation(stopVersion) {
+    global automation_stop_version
+    if stopVersion != automation_stop_version
+        throw AutomationCancelled()
+}
+
+AutomationSleep(delay, stopVersion) {
+    CheckAutomation(stopVersion)
+    finishAt := A_TickCount + delay
+    while A_TickCount < finishAt {
+        Sleep Min(20, finishAt - A_TickCount)
+        CheckAutomation(stopVersion)
+    }
+}
+
+AutomationKeyWait(key, stopVersion) {
+    while !KeyWait(key, "T0.02")
+        CheckAutomation(stopVersion)
+    CheckAutomation(stopVersion)
+}
+
+HoldAutomationKey(key, owner) {
+    global automation_held_keys
+    key := StrLower(Trim(key))
+    if key = ""
+        return
+    owners := automation_held_keys.Get(key, 0)
+    automation_held_keys[key] := owners | owner
+    if !owners
+        SendInput("{" key " down}")
+}
+
+; Owners: 1 = attack right-click, 2 = cycle holds, 4 = current attack skill.
+ReleaseAutomationKeys(owner := 7) {
+    global automation_held_keys
+    for key, owners in automation_held_keys.Clone() {
+        owners &= ~owner
+        if owners {
+            automation_held_keys[key] := owners
+        } else {
+            automation_held_keys.Delete(key)
+            SendInput("{" key " up}")
+        }
+    }
+}
+
+StopAutoattack() {
+    global auto_attack_active
+    auto_attack_active := false
+    SetTimer(AutoattackTick, 0)
+    ReleaseAutomationKeys(5)
+}
+
+StopAutoCycle() {
+    global auto_cycle_active
+    auto_cycle_active := false
+    SetTimer(AutoCycleTick, 0)
+    ReleaseAutomationKeys(2)
+}
+
+StopAllAutomation(showNotice := true) {
+    global automation_stop_version, auto_flask_active, quick_flask_active, auto_detonate_active, quick_enter_input_guard
+    automation_stop_version += 1
+    try {
+        if IsObject(quick_enter_input_guard)
+            quick_enter_input_guard.Stop()
+    } finally {
+        auto_flask_active := false
+        quick_flask_active := false
+        auto_detonate_active := false
+        SetTimer(RunAutoFlaskTimer, 0)
+        StopAutoattack()
+        StopAutoCycle()
+        BlockInput("Off")
+        SendInput("{LControl up}{RControl up}{LShift up}{RShift up}{LAlt up}{RAlt up}")
+        if showNotice
+            ShowAutomationStatus("All automation: Off")
+    }
+}
+
+RunStopAllHotkey(*) {
+    StopAllAutomation()
+    KeyWait("F12")
+}
+
+ShowAutomationStatus(message) {
+    global mainGui, auto_attack_active, auto_cycle_active, quick_flask_active, auto_detonate_active, auto_flask_active
+    status := "Attack: " (auto_attack_active ? "On" : "Off")
+        . " | Cycle: " (auto_cycle_active ? "On" : "Off")
+        . " | Flask remap: " (quick_flask_active ? "On" : "Off")
+        . "`nMine detonation: " (auto_detonate_active ? "On" : "Off")
+        . " | Low-life flask: " (auto_flask_active ? "On" : "Off")
+    if IsSet(mainGui)
+        mainGui["AutomationStatus"].Text := status
+    ToolTip(message)
+    SetTimer(ClearAutomationStatus, -1200)
+}
+
+ClearAutomationStatus(*) {
+    ToolTip()
+}
+
+AutoDetonate(stopVersion){
     global auto_detonate_active, mine_laying_time
     if auto_detonate_active{
-        while (GetKeyState("RButton", "P")){
+        while (auto_detonate_active && GetKeyState("RButton", "P")){
             Send "{RButton}"
-            Sleep mine_laying_time
+            AutomationSleep(mine_laying_time, stopVersion)
+            if !auto_detonate_active
+                return
             Send "{d}"
             rand := Random(10, 40)
-            Sleep rand
+            AutomationSleep(rand, stopVersion)
         }
     }
     else{
@@ -17,12 +212,7 @@ AutoDetonate(){
 Activate_AutoDetonate(){
     global auto_detonate_active
     auto_detonate_active := !auto_detonate_active
-    if auto_detonate_active{
-        MsgBox("Auto Detonate : On",, "T0.5")
-    }
-    else{
-        MsgBox("Auto Detonate : Off",, "T0.5")
-    }
+    ShowAutomationStatus("Auto detonate: " (auto_detonate_active ? "On" : "Off"))
     return
 }
 
@@ -30,17 +220,20 @@ Activate_AutoFlask(){
     global auto_flask_active
     auto_flask_active := !auto_flask_active
     if auto_flask_active{
-        MsgBox("Auto flask : On",, "T0.5")
-        SetTimer(AutoFlaskTick, 100)
+        SetTimer(RunAutoFlaskTimer, 100)
     }
     else{
-        SetTimer(AutoFlaskTick, 0)
-        MsgBox("Auto flask : Off",, "T0.5")
+        SetTimer(RunAutoFlaskTimer, 0)
     }
+    ShowAutomationStatus("Low-life flask: " (auto_flask_active ? "On" : "Off"))
     return
 }
 
-AutoFlaskTick(){
+RunAutoFlaskTimer(*) {
+    RunAutomation(AutoFlaskTick)
+}
+
+AutoFlaskTick(stopVersion){
     global auto_flask_active, low_life_X, low_life_Y, life_color, low_life_flask_list
     static readyAt := 0
 
@@ -52,7 +245,7 @@ AutoFlaskTick(){
 
     color := PixelGetColor(low_life_X, low_life_Y, "RGB")
     if color != life_color {
-        QuickFlask(low_life_flask_list)
+        QuickFlask(low_life_flask_list, stopVersion)
         readyAt := A_TickCount + 250
     }
 }
@@ -69,24 +262,19 @@ Set_Autoflask(){
 Activate_QuickFlask(){
     global quick_flask_active
     quick_flask_active := !quick_flask_active
-    if quick_flask_active{
-        MsgBox("Quick flask : On",, "T0.5")
-    }
-    else{
-        MsgBox("Quick flask : Off",, "T0.5")
-    }
+    ShowAutomationStatus("Flask remap: " (quick_flask_active ? "On" : "Off"))
     return
 }
 
 
 
 
-QuickFlask(list){
+QuickFlask(list, stopVersion){
     for item in StrSplit(list, "-") {
         if item == ""
             continue
         Send "{" item "}"
-        Sleep 50
+        AutomationSleep(50, stopVersion)
     }
     return
 }
@@ -111,66 +299,70 @@ BuildGridCenters(topLeftX, topLeftY, bottomRightX, bottomRightY, columns, rows){
 }
 
 AutoTimeFlask(flasklist, attacklist, keepattacklist, AutoInterval){
-    Interval := Ceil(AutoInterval / 200)
-
-    for item in StrSplit(keepattacklist, "-") {
-        if item == ""
-            continue
-        Send "{" item " down}"
-        Sleep 40
+    global auto_cycle_active, auto_cycle_state
+    if auto_cycle_active {
+        StopAutoCycle()
+    } else {
+        keys := []
+        for item in StrSplit(flasklist "-" attacklist, "-") {
+            if Trim(item) != ""
+                keys.Push(Trim(item))
+        }
+        auto_cycle_state := {keys: keys, index: 1, nextAt: 0, interval: Max(200, Ceil(AutoInterval / 200) * 200)}
+        auto_cycle_active := true
+        for item in StrSplit(keepattacklist, "-")
+            HoldAutomationKey(item, 2)
+        SetTimer(AutoCycleTick, 20)
     }
+    ShowAutomationStatus("Auto cycle: " (auto_cycle_active ? "On" : "Off"))
+}
 
-    while true {
-        for item in StrSplit(flasklist, "-") {
-            if item == ""
-                continue
-            Send "{" item "}"
-            Sleep 40
-        }
-
-        for item in StrSplit(attacklist, "-") {
-            if item == ""
-                continue
-            Send "{" item "}"
-            Sleep 40
-        }
-
-        Loop Interval {
-            Sleep 200
-            if GetKeyState("F12", "P") {
-                for item in StrSplit(keepattacklist, "-") {
-                    if item == ""
-                        continue
-                    Send "{" item " up}"
-                    Sleep 40
-                }
-                return
-            }
-        }
+AutoCycleTick() {
+    global auto_cycle_active, auto_cycle_state
+    if !auto_cycle_active
+        return
+    if !WinActive("ahk_exe PathOfExile.exe") {
+        StopAutoCycle()
+        ShowAutomationStatus("Auto cycle: Off (game inactive)")
+        return
     }
-    return
+    state := auto_cycle_state
+    if !state.keys.Length || A_TickCount < state.nextAt
+        return
+    SendInput("{" state.keys[state.index] "}")
+    state.index += 1
+    if state.index > state.keys.Length {
+        state.index := 1
+        state.nextAt := A_TickCount + 40 + state.interval
+    } else {
+        state.nextAt := A_TickCount + 40
+    }
 }
 
 
-QuickEnter(channel){
-
-	;為了避免按鍵沾黏，等按鍵釋放後才發動效果
-	;KeyWait Control
-	
-	;考慮到危急情況需要趕快登出逃跑，手動釋放LControl鍵避免按鍵沾黏
-	Send("{LControl up}")
-	
-    BlockInput("On")
-
-	Send("{Enter}")
-    Sleep 50
-    SendText(channel)
-    Sleep 50
-    Send("{Enter}")
-	
-	BlockInput("Off")
-	
-    return
+QuickEnter(channel, stopVersion){
+    global quick_enter_input_guard
+    CheckAutomation(stopVersion)
+    if IsObject(quick_enter_input_guard)
+        return
+    guard := QuickEnterInputGuard()
+    quick_enter_input_guard := guard
+    try {
+        guard.Start()
+        CheckAutomation(stopVersion)
+        ; Start immediately; Blind keeps physically held modifiers from being restored.
+        SendInput("{Blind}{LControl up}{RControl up}{LShift up}{RShift up}{LAlt up}{RAlt up}{LWin up}{RWin up}{Enter}")
+        AutomationSleep(50, stopVersion)
+        SendInput("{Blind}{Text}" channel)
+        AutomationSleep(50, stopVersion)
+        SendInput("{Blind}{Enter}")
+    } finally {
+        try guard.Stop()
+        finally {
+            if quick_enter_input_guard = guard
+                quick_enter_input_guard := 0
+        }
+    }
 }
 
 CheckMousePos(){
@@ -274,6 +466,8 @@ SaveCoordinateSlotValue(slotKey, mouseX, mouseY) {
 }
 
 SaveCoordinatesTool(){
+    global mainGui
+
     if !WinActive("ahk_exe PathOfExile.exe") {
         MsgBox("Please switch to Path of Exile first, then place your cursor on the spot you want to save.")
         return
@@ -295,6 +489,8 @@ SaveCoordinatesTool(){
         return
     }
 
+    mainGui[slot.xVar].Value := mouseX
+    mainGui[slot.yVar].Value := mouseY
     SaveSettings()
     MsgBox("Saved " slot.label " at x=" mouseX " y=" mouseY, , "T1")
 }
@@ -353,7 +549,7 @@ LootSmallRegion(){
     return True
 }
 
-LootAll(){
+LootAll(stopVersion){
     global loot_dalay
     smallDelay := 100
     largeDelay := IsNumber(loot_dalay) ? Round(loot_dalay) : 400
@@ -362,22 +558,22 @@ LootAll(){
         if !LootSmallRegion(){
             break
         }
-        Sleep smallDelay
+        AutomationSleep(smallDelay, stopVersion)
     }
 
     while (GetKeyState("LControl", "P") && GetKeyState("a", "P")){
         LootBigRegion()
-        Sleep largeDelay
+        AutomationSleep(largeDelay, stopVersion)
         while (GetKeyState("LControl", "P") && GetKeyState("a", "P")){
             if !LootSmallRegion(){
                 break
             }
-            Sleep smallDelay
+            AutomationSleep(smallDelay, stopVersion)
         }
     }
 }
 
-Quickmoving(){
+Quickmoving(stopVersion){
     Send("{Ctrl down}")
     Loop
         {
@@ -389,20 +585,21 @@ Quickmoving(){
 			}
 			
 		Click("left")
-        Sleep 40
+        AutomationSleep(40, stopVersion)
         }
 	
     return
 }
 
-QuickJewellerandFusing(){
+QuickJewellerandFusing(stopVersion){
 	
-	KeyWait("F2")
+	AutomationKeyWait("F2", stopVersion)
 	
 	Send("^{LShift Down}")
 
     Loop
         { 
+        CheckAutomation(stopVersion)
         if GetKeyState("F12") 
             break
       
@@ -417,14 +614,14 @@ QuickJewellerandFusing(){
 		
 		;國際服 
 		rand := Random(190, 200)
-		Sleep rand	
+		AutomationSleep(rand, stopVersion)
 		
         }
     Send "^{LShift Up}"
     return
 }
 
-QuickChanceToUnique(){
+QuickChanceToUnique(stopVersion){
     global BagFirstX, BagFirstY, BagLastX, BagLastY
     global ChanceX, ChanceY, ScouringX, ScouringY
 
@@ -435,40 +632,43 @@ QuickChanceToUnique(){
     MouseGetPos(&startX, &startY)
 
     for slot in beltSlots {
+        CheckAutomation(stopVersion)
         if GetKeyState("F12", "P")
             break
 
         while true {
+            CheckAutomation(stopVersion)
             if GetKeyState("F12", "P")
                 break
 
             sleepTime := Random(80, 100)
             MouseMove(bagPositions[slot].x, bagPositions[slot].y, 1)
-            Sleep sleepTime
+            AutomationSleep(sleepTime, stopVersion)
             A_Clipboard := ""
             Send("^c")
-            Sleep 30
+            AutomationSleep(30, stopVersion)
             Send("^c")
             if !ClipWait(0.3) {
-                Sleep sleepTime
+                AutomationSleep(sleepTime, stopVersion)
                 continue
             }
+            CheckAutomation(stopVersion)
 
             itemRarity := GetItemRarity(A_Clipboard)
             if itemRarity = 3
                 break
 
             MouseMove(ScouringX, ScouringY, 1)
-            Sleep sleepTime
+            AutomationSleep(sleepTime, stopVersion)
             Click("right")
             MouseMove(bagPositions[slot].x, bagPositions[slot].y, 1)
-            Sleep sleepTime
+            AutomationSleep(sleepTime, stopVersion)
             Click("left")
             MouseMove(ChanceX, ChanceY, 1)
-            Sleep sleepTime
+            AutomationSleep(sleepTime, stopVersion)
             Click("right")
             MouseMove(bagPositions[slot].x, bagPositions[slot].y, 1)
-            Sleep sleepTime
+            AutomationSleep(sleepTime, stopVersion)
             Click("left")
         }
     }
@@ -477,7 +677,7 @@ QuickChanceToUnique(){
     BlockInput("Off")
 }
 
-QuickTradeCards(){
+QuickTradeCards(stopVersion){
     global BagFirstX, BagFirstY, BagLastX, BagLastY, cardTradeX, cardTradeY
 
     bagPositions := BuildGridCenters(BagFirstX, BagFirstY, BagLastX, BagLastY, 12, 5)
@@ -487,16 +687,17 @@ QuickTradeCards(){
     MouseGetPos(&startX, &startY)
 
     for position in bagPositions {
+        CheckAutomation(stopVersion)
         if GetKeyState("F12", "P")
             break
 
         sleepTime := Random(200, 220)
         MouseMove(position.x, position.y, 1)
         Click()
-        Sleep sleepTime
+        AutomationSleep(sleepTime, stopVersion)
         MouseMove(cardTradeX, cardTradeY, 1)
         Click()
-        Sleep sleepTime
+        AutomationSleep(sleepTime, stopVersion)
     }
 
     MouseMove(startX, startY, 1)
@@ -504,7 +705,7 @@ QuickTradeCards(){
     BlockInput("Off")
 }
 
-QuickOpenDeck(){
+QuickOpenDeck(stopVersion){
     global DeckX, DeckY, BagFirstX, BagFirstY, BagLastX, BagLastY
 
     bagSlot := BuildGridCenters(BagFirstX, BagFirstY, BagLastX, BagLastY, 12, 5)[1]
@@ -513,6 +714,7 @@ QuickOpenDeck(){
 
     Loop 5000
     {
+        CheckAutomation(stopVersion)
         if GetKeyState("F12", "P") {
             Send("{Ctrl up}")
             BlockInput("Off")
@@ -523,16 +725,16 @@ QuickOpenDeck(){
         Send("{Ctrl up}")
         MouseMove(DeckX, DeckY, 1)
         Click("right")
-        Sleep sleepTime
+        AutomationSleep(sleepTime, stopVersion)
 
         MouseMove(bagSlot.x, bagSlot.y, 1)
         Click()
-        Sleep sleepTime
+        AutomationSleep(sleepTime, stopVersion)
 
         Send("{Ctrl down}")
         MouseMove(bagSlot.x, bagSlot.y, 1)
         Click()
-        Sleep sleepTime
+        AutomationSleep(sleepTime, stopVersion)
     }
 
     Send("{Ctrl up}")
@@ -551,27 +753,27 @@ GetItemRarity(text){
     return -1
 }
 
-QuickScouringAndAlchemy(ScouringX,ScouringY,ItemX,ItemY,AlchemyX,AlchemyY){
+QuickScouringAndAlchemy(ScouringX,ScouringY,ItemX,ItemY,AlchemyX,AlchemyY, stopVersion){
     MouseMove(ItemX, ItemY, 2)
-    Sleep 50
+    AutomationSleep(50, stopVersion)
 	
     BlockInput("On")
 	;3.17重鑄石的座標更改
     MouseMove(ScouringX, ScouringY, 1)
-    Sleep 50
+    AutomationSleep(50, stopVersion)
     Click("right")
-    Sleep 50
+    AutomationSleep(50, stopVersion)
     MouseMove(ItemX, ItemY, 1)
-    Sleep 50
+    AutomationSleep(50, stopVersion)
     Click("left")
-    Sleep 50
+    AutomationSleep(50, stopVersion)
 	;3.17點金石的座標更改
     MouseMove(AlchemyX, AlchemyY, 1)
-    Sleep 50
+    AutomationSleep(50, stopVersion)
     Click("right")
-    Sleep 50
+    AutomationSleep(50, stopVersion)
     MouseMove(ItemX, ItemY, 1)
-    Sleep 50
+    AutomationSleep(50, stopVersion)
     Click("left")
 
     BlockInput("Off")
@@ -580,7 +782,7 @@ QuickScouringAndAlchemy(ScouringX,ScouringY,ItemX,ItemY,AlchemyX,AlchemyY){
 
 
 
-QuickBagmoving(BagFirstX,BagFirstY,BagLastX,BagLastY){
+QuickBagmoving(BagFirstX,BagFirstY,BagLastX,BagLastY, stopVersion){
     bagPositions := BuildGridCenters(BagFirstX, BagFirstY, BagLastX, BagLastY, 12, 5)
 
     BlockInput("On")
@@ -590,6 +792,7 @@ QuickBagmoving(BagFirstX,BagFirstY,BagLastX,BagLastY){
     for position in bagPositions
 		{	
 		
+		CheckAutomation(stopVersion)
 		if GetKeyState("F12", "P") 
 		break 
 		
@@ -597,9 +800,9 @@ QuickBagmoving(BagFirstX,BagFirstY,BagLastX,BagLastY){
 		; 國際服間隔個時間增加
 		rand := Random(20, 40)
 		
-		Sleep rand	
+		AutomationSleep(rand, stopVersion)
 		MouseClick()
-		Sleep rand	
+		AutomationSleep(rand, stopVersion)
 		}
 	
 	MouseMove(tempX, tempY, 1)
@@ -609,7 +812,7 @@ QuickBagmoving(BagFirstX,BagFirstY,BagLastX,BagLastY){
 
 }
 
-Quicktradescanning(tradeFirstX,tradeFirstY,tradeLastX,tradeLastY){
+Quicktradescanning(tradeFirstX,tradeFirstY,tradeLastX,tradeLastY, stopVersion){
 tradePositions := BuildGridCenters(tradeFirstX, tradeFirstY, tradeLastX, tradeLastY, 12, 5)
 
 	MouseGetPos(&tempMouseX, &tempMouseY)
@@ -618,12 +821,13 @@ tradePositions := BuildGridCenters(tradeFirstX, tradeFirstY, tradeLastX, tradeLa
     {	
 	
 	;會使判斷在第七物件之後重新一遍，所以取消按住判定，改為按鍵取消
+    CheckAutomation(stopVersion)
     if GetKeyState("F12") 
 		break 
 	
     MouseMove(position.x, position.y, 1)
     rand := Random(30, 40)
-    Sleep rand	
+    AutomationSleep(rand, stopVersion)
 
     }
 	
@@ -633,7 +837,7 @@ tradePositions := BuildGridCenters(tradeFirstX, tradeFirstY, tradeLastX, tradeLa
 
 }
 
-MoveStashColumns1To5(stash1To5TopLeftX,stash1To5TopLeftY,stash1To5BottomRightX,stash1To5BottomRightY)
+MoveStashColumns1To5(stash1To5TopLeftX,stash1To5TopLeftY,stash1To5BottomRightX,stash1To5BottomRightY, stopVersion)
 {
     global stashMoveDelayMin, stashMoveDelayMax
     tabPositions := BuildGridCenters(stash1To5TopLeftX, stash1To5TopLeftY, stash1To5BottomRightX, stash1To5BottomRightY, 5, 12)
@@ -650,14 +854,15 @@ BlockInput("On")
 	;台服設置MouseMove,1  Random, 10, 20 (待測)
 	;國際服設置MouseMove,1  Random, 600, 620 (實測)
 	
+    CheckAutomation(stopVersion)
     if GetKeyState("F12", "P") 
 		break 
 
 	rand := Random(minDelay, maxDelay)
-	Sleep rand
+	AutomationSleep(rand, stopVersion)
     MouseMove(position.x, position.y, 1)
 	rand := Random(minDelay, maxDelay)
-	Sleep rand
+	AutomationSleep(rand, stopVersion)
     MouseClick()
 	
 	
@@ -671,7 +876,7 @@ BlockInput("On")
 	
 }
 
-MoveStashColumns6To10(stash6To10TopLeftX,stash6To10TopLeftY,stash6To10BottomRightX,stash6To10BottomRightY)
+MoveStashColumns6To10(stash6To10TopLeftX,stash6To10TopLeftY,stash6To10BottomRightX,stash6To10BottomRightY, stopVersion)
 {
 	global stashMoveDelayMin, stashMoveDelayMax
 Tab2ndPositions := BuildGridCenters(stash6To10TopLeftX, stash6To10TopLeftY, stash6To10BottomRightX, stash6To10BottomRightY, 5, 12)
@@ -688,14 +893,15 @@ BlockInput("On")
 	;台服設置MouseMove,1  Random, 10, 20 (待測)
 	;國際服設置MouseMove,1  Random, 600, 620 (實測)
 	
+    CheckAutomation(stopVersion)
     if GetKeyState("F12", "P") 
 		break 
 
 	rand := Random(minDelay, maxDelay)
-	Sleep rand
+	AutomationSleep(rand, stopVersion)
     MouseMove(position.x, position.y, 1)
 	rand := Random(minDelay, maxDelay)
-	Sleep rand
+	AutomationSleep(rand, stopVersion)
     MouseClick()
 	
 	
@@ -710,7 +916,7 @@ BlockInput("On")
 	
 }
 
-MoveStashColumns11To12(stash11To12TopLeftX,stash11To12TopLeftY,stash11To12BottomRightX,stash11To12BottomRightY)
+MoveStashColumns11To12(stash11To12TopLeftX,stash11To12TopLeftY,stash11To12BottomRightX,stash11To12BottomRightY, stopVersion)
 {
     global stashMoveDelayMin, stashMoveDelayMax
     Tab3rdPositions := BuildGridCenters(stash11To12TopLeftX, stash11To12TopLeftY, stash11To12BottomRightX, stash11To12BottomRightY, 2, 12)
@@ -723,14 +929,15 @@ MoveStashColumns11To12(stash11To12TopLeftX,stash11To12TopLeftY,stash11To12Bottom
 
     for position in Tab3rdPositions
     {
+        CheckAutomation(stopVersion)
         if GetKeyState("F12", "P")
             break
 
         rand := Random(minDelay, maxDelay)
-        Sleep rand
+        AutomationSleep(rand, stopVersion)
         MouseMove(position.x, position.y, 1)
         rand := Random(minDelay, maxDelay)
-        Sleep rand
+        AutomationSleep(rand, stopVersion)
         MouseClick()
     }
 
@@ -834,7 +1041,7 @@ GuadPosY := []
 }
 
 
-checkChannel()
+checkChannel(stopVersion)
 {
     global check
     check := 1
@@ -844,7 +1051,7 @@ rand := Random(100, 200)
 
 Send("{LShift Up}")
 Send("{Enter}")
-    Sleep rand
+    AutomationSleep(rand, stopVersion)
 
 ;世界頻按鈕，因台服已不可在世界頻提供服務，移除
 ;MouseMove, 203, 533, 1
@@ -852,15 +1059,15 @@ Send("{Enter}")
 ;交易頻按鈕	
 MouseMove(620, 500, 1)
 
-    Sleep rand
+    AutomationSleep(rand, stopVersion)
 MouseClick("right")
-    Sleep rand
+    AutomationSleep(rand, stopVersion)
 Send("^a")	
-    Sleep rand
+    AutomationSleep(rand, stopVersion)
 Send("^c")
-    Sleep rand
+    AutomationSleep(rand, stopVersion)
 Send("{Enter}")
-    Sleep rand
+    AutomationSleep(rand, stopVersion)
 	
 ;MsgBox ,clipboard `= %clipboard%
 FoundPos := RegExMatch(A_Clipboard, "trade")
@@ -874,18 +1081,18 @@ if FoundPos == 0
 
 }
 
-Announcement()
+Announcement(stopVersion)
 {
     global AnnounceChannel, Announce, check
 
     ;BlockInput On
 
     ;為了避免按鍵沾黏，等按鍵釋放後才發動效果
-    KeyWait("Shift")
+    AutomationKeyWait("Shift", stopVersion)
 
 
     ;呼叫checkChannel確認是否對話狀態處在交易頻道下
-    checkChannel()
+    checkChannel(stopVersion)
     if check == 0
         return
 	
@@ -897,6 +1104,7 @@ Announcement()
 		for index, element in AnnounceChannel[Pushindex] 
 		{
 			;檢查是否有按住F12，有則終止動作
+			CheckAutomation(stopVersion)
 			if GetKeyState("F12", "P")
 			{
 			;BlockInput Off		
@@ -914,6 +1122,7 @@ Announcement()
 			loop{
 			
 				;檢查是否有按住F12，有則終止動作
+				CheckAutomation(stopVersion)
 				if GetKeyState("F12", "P"){
 				;BlockInput Off		
 				break 
@@ -923,14 +1132,14 @@ Announcement()
 				rand := Random(100, 200)
 				
 				Send("{Enter}")
-				Sleep rand
+				AutomationSleep(rand, stopVersion)
 				;貼上切頻道用的字串
 				Send(Channel)
-				Sleep rand
+				AutomationSleep(rand, stopVersion)
 				Send("{Enter}")
-				Sleep rand
+				AutomationSleep(rand, stopVersion)
 				
-				checkChannel()
+				checkChannel(stopVersion)
 				if check == 0
 					return
 				if Channel == A_Clipboard
@@ -939,11 +1148,11 @@ Announcement()
 				
 			;輸入廣播內容
 			Send "{Enter}"
-			Sleep rand
+			AutomationSleep(rand, stopVersion)
 			Send(Announce)
-			Sleep rand
+			AutomationSleep(rand, stopVersion)
 			Send("{Enter}")
-			Sleep rand
+			AutomationSleep(rand, stopVersion)
 
 		
 		}
@@ -956,21 +1165,44 @@ BlockInput("Off")
 
 Autoattack(AutoTimeattacklist)
 {
-    SendInput "{RButton down}"
-    while true {
+    global auto_attack_active, auto_attack_state
+    if auto_attack_active {
+        StopAutoattack()
+    } else {
+        keys := []
         for item in StrSplit(AutoTimeattacklist, "-") {
-            if item == ""
-                continue
-            if GetKeyState("F12", "P") {
-                SendInput "{RButton up}"
-                SendInput "{" item " up}"
-                return
-            }
-            SendInput "{" item " down}"
-            Sleep 300
-            SendInput "{" item " up}"
-            Sleep 1000
+            if Trim(item) != ""
+                keys.Push(Trim(item))
         }
+        auto_attack_state := {keys: keys, index: 1, keyDown: false, nextAt: 0}
+        auto_attack_active := true
+        HoldAutomationKey("RButton", 1)
+        SetTimer(AutoattackTick, 20)
+    }
+    ShowAutomationStatus("Auto attack: " (auto_attack_active ? "On" : "Off"))
+}
+
+AutoattackTick() {
+    global auto_attack_active, auto_attack_state
+    if !auto_attack_active
+        return
+    if !WinActive("ahk_exe PathOfExile.exe") {
+        StopAutoattack()
+        ShowAutomationStatus("Auto attack: Off (game inactive)")
+        return
+    }
+    state := auto_attack_state
+    if !state.keys.Length || A_TickCount < state.nextAt
+        return
+    if state.keyDown {
+        ReleaseAutomationKeys(4)
+        state.keyDown := false
+        state.index := Mod(state.index, state.keys.Length) + 1
+        state.nextAt := A_TickCount + 1000
+    } else {
+        HoldAutomationKey(state.keys[state.index], 4)
+        state.keyDown := true
+        state.nextAt := A_TickCount + 300
     }
 }
 

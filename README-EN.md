@@ -53,9 +53,11 @@ The script requests administrator privileges automatically when launched.
 
 ## Safety / Control Notes
 
-- Hold `F12` to stop most looping actions immediately.
+- Tap `F12` to turn off all five modes, cancel running actions, unblock input, and release keys held by the script. This also works outside the game.
+- Toggles switch once when their main key is released; holding a key does not repeat the toggle. A brief tooltip and the GUI footer show the current state.
+- Auto attack and the timed cycle stop when the game loses focus and must be enabled again manually.
 - The GUI can be minimized during use, but closing it will exit the app.
-- `Apply change` saves the current GUI values, rewrites `settings.ini`, and re-registers hotkeys.
+- `Apply change` first stops all automation, then saves GUI values to `settings.ini` and re-registers hotkeys.
 - Leaving a hotkey field blank disables that action.
 - Closing the GUI with unsaved changes shows a save / discard / cancel dialog.
 - The tray icon can also be used to exit the app.
@@ -65,19 +67,25 @@ The script requests administrator privileges automatically when launched.
 ### Flask / Combat
 
 - `XButton2`: quick flask sequence.
-- `Ctrl+L`: toggle quick flask remap mode.
+- `Ctrl+F1`: toggle auto attack, holding right-click and casting the configured attack sequence.
+- `Ctrl+F2`: toggle the timed flask / skill cycle.
+- `Ctrl+F3`: toggle quick flask remap mode.
+- `Ctrl+F4`: toggle auto mine detonation.
+- `Ctrl+F5`: toggle low-life auto-flask.
 - `Ctrl+2` / `Ctrl+3` by default: alternate quick-flask hotkeys while remap mode is enabled.
-- `XButton1`: hold right-click and cast the configured attack sequence on a timer.
-- `MButton`: run a timed flask / attack cycle.
 - `Ctrl+Shift+F`: sample the current cursor position and pixel color for auto-flask detection.
-- `Ctrl+Shift+L`: toggle auto-flask.
-- `Ctrl+D`: toggle auto mine detonation.
 - `RButton`: mine trigger hook used by the detonation feature while it is enabled.
+
+`XButton1` and the middle mouse button no longer start continuous actions by default. On the first load of older settings, the previous default toggle bindings and two conflicting chat shortcuts are migrated to this layout. Custom bindings and blank disabled bindings are preserved.
 
 ### Quick Enter / Travel
 
-- `F3` / `Ctrl+F3` / `Ctrl+F4` / `F5` / `F6` / `Ctrl+F6`: send configurable chat text.
-- `Ctrl+`: quick `/exit` or any custom escape / travel text.
+Quick Enter starts on key-down without waiting for Ctrl or other modifiers to be released. Throughout the sequence, including both 50 ms waits, new physical key presses, mouse clicks, and wheel input are discarded rather than replayed later. Key/button releases, cursor movement, and F12 pass through. Sends do not restore held modifiers, and protection is removed on success, error, or cancellation.
+
+If Windows cannot create input protection, partial setup is cleaned up and an error is reported before the command is sent.
+
+- `F3` / `Shift+F3` / `Shift+F4` / `F5` / `F6` / `Ctrl+F6`: send configurable chat text.
+- Ctrl + backtick (the tilde key): quick `/exit` or any custom escape / travel text.
 - `Shift+V`: multi-channel trade broadcast using the configured message.
 
 ### Coordinates / Detection
@@ -113,12 +121,14 @@ The script requests administrator privileges automatically when launched.
 
 The built-in GUI is split into these tabs:
 
-- `Home`: hotkey overview and quick editing.
+- `Home`: the five mode toggles in Ctrl+F1-F5 order, plus other editable hotkeys.
 - `Flask / Timer`: quick flask lists and timer sequences.
 - `Quick Enter`: text content for chat / travel shortcuts.
 - `Coords / Core`: bag, trade, action-target, and auto-flask coordinates.
 - `Coords / Stash`: stash sweep ranges and delay settings.
 - `More`: broadcast text, loot color, auto-flask list, and mine delay.
+
+The GUI footer always shows all five mode states and includes a `Stop all (F12)` button.
 
 ## Item Filter Notes
 
